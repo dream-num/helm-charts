@@ -61,8 +61,10 @@ service:
   collaborationHelper:
     addr: {{ .Values.config.collaborationHelper.addr }}
     timeout: 180s
+  {{- if .Values.config.fileExchange.enabled }}
   fileExchange:
     {{- toYaml .Values.config.fileExchange | nindent 4 }}
+  {{- end }}
   ssc:
     addr: "{{ tpl .Values.config.ssc.host . }}:{{ .Values.config.ssc.port }}"
     timeout: 10s
