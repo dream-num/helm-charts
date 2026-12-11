@@ -68,7 +68,15 @@ docker save \
 mkdir all-in-one.$1.${UNIVERSER_VERSION}
 mv univer-image.tar.gz observability-image.tar.gz univer-server-${UNIVERSER_VERSION}/ load-images.sh ./all-in-one.$1.${UNIVERSER_VERSION}
 
-tar -cvf all-in-one.$1.${UNIVERSER_VERSION}.tar ./all-in-one.$1.${UNIVERSER_VERSION}
+tar -cvf "all-in-one.$1.${UNIVERSER_VERSION}.tar" "./all-in-one.$1.${UNIVERSER_VERSION}"
+
+tar_entries=$(tar -tf "all-in-one.$1.${UNIVERSER_VERSION}.tar")
+for req in "univer-image.tar.gz" "observability-image.tar.gz" "load-images.sh" "univer-server-${UNIVERSER_VERSION}/"; do
+    if ! grep -q "$req" <<<"$tar_entries"; then
+        echo "ERROR: all-in-one.$1.${UNIVERSER_VERSION}.tar missing required entry matching: $req" >&2
+        exit 1
+    fi
+done
 
 echo "ALLINONE_PATH=$(echo $PWD/all-in-one.$1.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
 echo "ALLINONE_TAR=$(echo all-in-one.$1.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
