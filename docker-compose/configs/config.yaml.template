@@ -64,6 +64,9 @@ service:
   collaborationHelper:
     addr: collaboration-helper-server:5006
     timeout: 180s
+  fileExchange:
+    addr: univer-worker-exchange:9004
+    timeout: 60s
 unitRoutingConf:
   tiers:
     - tierName: normal

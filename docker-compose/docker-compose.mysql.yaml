@@ -20,7 +20,7 @@ services:
       - 8000
       - 9000
     environment:
-      - NO_PROXY=127.0.0.1,localhost,${DOCKER_NETWORK_SUBNET},univer-temporal,collaboration-envoy,univer-minio,univer-demo-usip,collaboration-helper-server,large-collaboration-envoy
+      - NO_PROXY=127.0.0.1,localhost,${DOCKER_NETWORK_SUBNET},univer-temporal,collaboration-envoy,univer-minio,univer-demo-usip,collaboration-helper-server,large-collaboration-envoy,univer-worker-exchange
       - SERVICE_NAME=Universer
       - SERVICE_VERSION=${UNIVERSER_VERSION}
     volumes:
@@ -197,6 +197,8 @@ services:
         - ./exchange:/data/configs
     depends_on:
       - univer-temporal
+    expose:
+      - 9004
     networks:
       - univer
     labels:
