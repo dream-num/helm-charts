@@ -3,4 +3,5 @@ docker-compose/configs/licenseKey.txt
 
 build/
 charts/*/charts
+charts/*/Chart.lock
 univer-server/

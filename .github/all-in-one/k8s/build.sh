@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
 chartsFolder=${1:-./../../../charts}
 
@@ -33,14 +34,16 @@ pull_with_retry() {
 
     while [[ $attempt -le $max_retries ]]; do
         echo "Pulling $image (attempt $attempt/$max_retries)..."
-        docker pull "$image" && return 0
+        if docker pull "$image"; then
+            return 0
+        fi
 
         if [[ $attempt -lt $max_retries ]]; then
             echo "Failed to pull $image, retrying in ${retry_delay}s..."
             sleep $retry_delay
         fi
 
-        ((attempt++))
+        attempt=$((attempt + 1))
     done
 
     echo "Failed to pull image after $max_retries attempts: $image"
@@ -61,15 +64,44 @@ docker save "${images[@]}" | gzip > univer-image.tar.gz
 
 docker save "${observability_images[@]}" | gzip > observability-image.tar.gz
 
-helm pull oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-stack --version ${UNIVERSER_VERSION} --destination .
+helm_pull_with_retry() {
+    local ref=$1
+    shift
+    local max_retries=12
+    local retry_delay=15
+    local attempt=1
 
-helm pull oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-observability --destination .
+    while [[ $attempt -le $max_retries ]]; do
+        echo "Pulling helm chart $ref (attempt $attempt/$max_retries)..."
+        if helm pull "$ref" "$@"; then
+            return 0
+        fi
+
+        if [[ $attempt -lt $max_retries ]]; then
+            echo "Failed to pull $ref, retrying in ${retry_delay}s..."
+            sleep $retry_delay
+        fi
+
+        attempt=$((attempt + 1))
+    done
+
+    echo "ERROR: Failed to pull helm chart after $max_retries attempts: $ref" >&2
+    return 1
+}
+
+helm_pull_with_retry oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-stack --version "${UNIVERSER_VERSION}" --destination .
+
+helm_pull_with_retry oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-observability --destination .
 
 chart=$(ls univer-stack-*.tgz | head -n 1)
+if [[ -z "$chart" || ! -f "$chart" ]]; then
+    echo "ERROR: univer-stack chart archive not found" >&2
+    exit 1
+fi
 
-tar -cvf k8s-all-in-one.${UNIVERSER_VERSION}.tar \
+tar -cvf "k8s-all-in-one.${UNIVERSER_VERSION}.tar" \
     univer-image.tar.gz \
-    $chart \
+    "$chart" \
     univer-observability-*.tgz \
     image-list.sh load-image.sh
 
