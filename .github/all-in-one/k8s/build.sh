@@ -105,5 +105,13 @@ tar -cvf "k8s-all-in-one.${UNIVERSER_VERSION}.tar" \
     univer-observability-*.tgz \
     image-list.sh load-image.sh
 
+tar_entries=$(tar -tf "k8s-all-in-one.${UNIVERSER_VERSION}.tar")
+for req in "univer-image.tar.gz" "univer-stack-" "univer-observability-" "load-image.sh"; do
+    if ! grep -q "$req" <<<"$tar_entries"; then
+        echo "ERROR: k8s-all-in-one.${UNIVERSER_VERSION}.tar missing required entry matching: $req" >&2
+        exit 1
+    fi
+done
+
 echo "ALLINONE_PATH=$(echo $PWD/k8s-all-in-one.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
 echo "ALLINONE_TAR=$(echo k8s-all-in-one.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
