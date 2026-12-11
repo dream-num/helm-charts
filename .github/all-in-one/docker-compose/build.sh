@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
 pwd
 cp -r ../docker-compose ./
@@ -9,9 +10,8 @@ source docker-compose/.env
 mv docker-compose univer-server-${UNIVERSER_VERSION}
 
 pull_image() {
-    docker pull "$1"
-    if [ $? -ne 0 ]; then
-        echo "Failed to pull image: $1"
+    if ! docker pull "$1"; then
+        echo "Failed to pull image: $1" >&2
         exit 1
     fi
 }
