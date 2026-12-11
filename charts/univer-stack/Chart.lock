@@ -30,16 +30,16 @@ dependencies:
   repository: oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts
   version: 0.15.1
 - name: base
-  repository: https://istio-release.storage.googleapis.com/charts
+  repository: https://istio-release.r2.istio.io/charts
   version: 1.20.1
 - name: istiod
-  repository: https://istio-release.storage.googleapis.com/charts
+  repository: https://istio-release.r2.istio.io/charts
   version: 1.20.1
 - name: cni
-  repository: https://istio-release.storage.googleapis.com/charts
+  repository: https://istio-release.r2.istio.io/charts
   version: 1.20.1
 - name: gateway
-  repository: https://istio-release.storage.googleapis.com/charts
+  repository: https://istio-release.r2.istio.io/charts
   version: 1.20.1
 - name: virtualservicemerge
   repository: oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts

@@ -63,26 +63,26 @@ dependencies:
     repository: oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts
   - name: base
     version: 1.20.1
-    repository: https://istio-release.storage.googleapis.com/charts
+    repository: https://istio-release.r2.istio.io/charts
     tags:
       - "istio"
     alias: istio-base
   - name: istiod
     version: 1.20.1
-    repository: https://istio-release.storage.googleapis.com/charts
+    repository: https://istio-release.r2.istio.io/charts
     tags:
       - "istio"
     alias: istio-istiod
   - name: cni
     version: 1.20.1
-    repository: https://istio-release.storage.googleapis.com/charts
+    repository: https://istio-release.r2.istio.io/charts
     condition: istio-istiod.istio_cni.enabled
     tags:
       - "istio"
     alias: istio-cni
   - name: gateway
     version: 1.20.1
-    repository: https://istio-release.storage.googleapis.com/charts
+    repository: https://istio-release.r2.istio.io/charts
     condition: istio-gateway.enabled
     tags:
       - "istio"
