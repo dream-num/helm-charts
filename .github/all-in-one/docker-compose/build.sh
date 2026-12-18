@@ -6,8 +6,9 @@ cp -r ../docker-compose ./
 sed -i -e 's/^\s*prepare_image$/#&/' ./docker-compose/run.sh
 
 source docker-compose/.env
+RELEASE_VERSION="${2:-${UNIVERSER_VERSION}}"
 
-mv docker-compose univer-server-${UNIVERSER_VERSION}
+mv docker-compose "univer-server-${RELEASE_VERSION}"
 
 pull_image() {
     if ! docker pull "$1"; then
@@ -65,18 +66,18 @@ docker save \
     kbudde/rabbitmq-exporter:${RABBITMQ_EXPORTER_VERSION} \
     | gzip > observability-image.tar.gz
 
-mkdir all-in-one.$1.${UNIVERSER_VERSION}
-mv univer-image.tar.gz observability-image.tar.gz univer-server-${UNIVERSER_VERSION}/ load-images.sh ./all-in-one.$1.${UNIVERSER_VERSION}
+mkdir "all-in-one.$1.${RELEASE_VERSION}"
+mv univer-image.tar.gz observability-image.tar.gz "univer-server-${RELEASE_VERSION}/" load-images.sh "./all-in-one.$1.${RELEASE_VERSION}"
 
-tar -cvf "all-in-one.$1.${UNIVERSER_VERSION}.tar" "./all-in-one.$1.${UNIVERSER_VERSION}"
+tar -cvf "all-in-one.$1.${RELEASE_VERSION}.tar" "./all-in-one.$1.${RELEASE_VERSION}"
 
-tar_entries=$(tar -tf "all-in-one.$1.${UNIVERSER_VERSION}.tar")
-for req in "univer-image.tar.gz" "observability-image.tar.gz" "load-images.sh" "univer-server-${UNIVERSER_VERSION}/"; do
+tar_entries=$(tar -tf "all-in-one.$1.${RELEASE_VERSION}.tar")
+for req in "univer-image.tar.gz" "observability-image.tar.gz" "load-images.sh" "univer-server-${RELEASE_VERSION}/"; do
     if ! grep -q "$req" <<<"$tar_entries"; then
-        echo "ERROR: all-in-one.$1.${UNIVERSER_VERSION}.tar missing required entry matching: $req" >&2
+        echo "ERROR: all-in-one.$1.${RELEASE_VERSION}.tar missing required entry matching: $req" >&2
         exit 1
     fi
 done
 
-echo "ALLINONE_PATH=$(echo $PWD/all-in-one.$1.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
-echo "ALLINONE_TAR=$(echo all-in-one.$1.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
+echo "ALLINONE_PATH=$(echo $PWD/all-in-one.$1.${RELEASE_VERSION}.tar)" >> $GITHUB_ENV
+echo "ALLINONE_TAR=$(echo all-in-one.$1.${RELEASE_VERSION}.tar)" >> $GITHUB_ENV

@@ -1,136 +1,284 @@
 name: ☀️ AllInOne
 
+run-name: "AllInOne ${{ inputs.tag || github.event.workflow_run.display_title || github.ref_name }}"
+
 on:
-  push:
-    tags:
-      - 'v*.*.*'
+  workflow_run:
+    workflows: ["🍰 Release"]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build offline bundles for (e.g. v1.7.0-alpha.3)"
+        required: true
+        type: string
+      arch:
+        description: "Target offline bundle architecture(s)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - amd64
+          - arm64
+          - k8s
+
+permissions:
+  contents: write
+  actions: read
 
 env:
   OSSUTIL_VERSION: 2.3.0
 
 jobs:
+  resolve:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.meta.outputs.should_run }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      arch: ${{ steps.meta.outputs.arch }}
+    steps:
+      - name: Check release-meta artifact (workflow_run)
+        id: check
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONCLUSION}" != "success" ]]; then
+            echo "Upstream Release workflow concluded with '${CONCLUSION}'; skipping AllInOne."
+            echo "has_meta=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ARTIFACT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name=="release-meta" and .expired==false) | .id' | head -n 1 || true)"
+          if [[ -z "${ARTIFACT_ID}" ]]; then
+            echo "No release-meta artifact found (upstream was dry_run=true); skipping AllInOne."
+            echo "has_meta=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "has_meta=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download release-meta artifact
+        if: ${{ github.event_name == 'workflow_run' && steps.check.outputs.has_meta == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-meta
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/release-meta
+
+      - name: Emit resolved tag and version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HAS_META: ${{ steps.check.outputs.has_meta }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_run" ]]; then
+            if [[ "${HAS_META}" != "true" ]]; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            TAG="$(jq -r '.tag' /tmp/release-meta/release-meta.json)"
+            VERSION="$(jq -r '.version' /tmp/release-meta/release-meta.json)"
+            ARCH="all"
+          else
+            TAG="v${INPUT_TAG#v}"
+            VERSION="${TAG#v}"
+            ARCH="${INPUT_ARCH:-all}"
+          fi
+
+          if [[ -z "${TAG}" || -z "${VERSION}" ]]; then
+            echo "::error::Failed to resolve release tag/version"
+            exit 1
+          fi
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "arch=${ARCH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved AllInOne target: tag=${TAG}, version=${VERSION}, arch=${ARCH}"
+
   build-amd64:
     name: build-amd64
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'amd64') }}
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
 
-    - name: Set up ossutil
-      run: |
-        case "${{ runner.arch }}" in
-          X64) arch=amd64 ;;
-          ARM64) arch=arm64 ;;
-          *) echo "Unsupported runner architecture: ${{ runner.arch }}"; exit 1 ;;
-        esac
-        archive="ossutil-${OSSUTIL_VERSION}-linux-${arch}"
-        curl --fail --show-error --location \
-          --retry 3 --connect-timeout 10 --max-time 300 \
-          --output "${archive}.zip" \
-          "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
-        unzip -q "${archive}.zip"
-        sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
-        ossutil version
+      - name: Set up ossutil
+        run: |
+          set -euo pipefail
+          archive="ossutil-${OSSUTIL_VERSION}-linux-amd64"
+          curl --fail --show-error --location \
+            --retry 3 --connect-timeout 10 --max-time 300 \
+            --output "${archive}.zip" \
+            "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
+          unzip -q "${archive}.zip"
+          sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
-    - run: |
-        cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
+      - name: Build amd64 offline bundle
+        run: |
+          set -euo pipefail
+          cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
+          bash build.sh amd64 "${{ needs.resolve.outputs.version }}"
+          ls -lh "${ALLINONE_PATH}"
+          (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
-        bash build.sh amd64
+      - name: Sync all-in-one.tar & sha256 to OSS
+        timeout-minutes: 120
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_REGION: cn-shenzhen
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
+            --parallel=5
+          ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-        ls -l
-
-    - name: Sync all-in-one.tar to OSS
-      timeout-minutes: 120
-      env:
-        OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-        OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
-        OSS_REGION: cn-shenzhen
-        OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-      run: |
-        ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
-          --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
-          --parallel=5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksum-amd64
+          path: ${{ env.ALLINONE_PATH }}.sha256
+          retention-days: 3
 
   build-arm64:
     name: build-arm64
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'arm64') }}
     runs-on: ubuntu-24.04-arm
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
 
-    - name: Set up ossutil
-      run: |
-        case "${{ runner.arch }}" in
-          X64) arch=amd64 ;;
-          ARM64) arch=arm64 ;;
-          *) echo "Unsupported runner architecture: ${{ runner.arch }}"; exit 1 ;;
-        esac
-        archive="ossutil-${OSSUTIL_VERSION}-linux-${arch}"
-        curl --fail --show-error --location \
-          --retry 3 --connect-timeout 10 --max-time 300 \
-          --output "${archive}.zip" \
-          "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
-        unzip -q "${archive}.zip"
-        sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
-        ossutil version
+      - name: Set up ossutil
+        run: |
+          set -euo pipefail
+          archive="ossutil-${OSSUTIL_VERSION}-linux-arm64"
+          curl --fail --show-error --location \
+            --retry 3 --connect-timeout 10 --max-time 300 \
+            --output "${archive}.zip" \
+            "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
+          unzip -q "${archive}.zip"
+          sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
-    - run: |
-        cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
+      - name: Build arm64 offline bundle
+        run: |
+          set -euo pipefail
+          cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
+          bash build.sh arm64 "${{ needs.resolve.outputs.version }}"
+          ls -lh "${ALLINONE_PATH}"
+          (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
-        bash build.sh arm64
+      - name: Sync all-in-one.tar & sha256 to OSS
+        timeout-minutes: 120
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_REGION: cn-shenzhen
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
+            --parallel=5
+          ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-        ls -l
-
-    - name: Sync all-in-one.tar to OSS
-      timeout-minutes: 120
-      env:
-        OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-        OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
-        OSS_REGION: cn-shenzhen
-        OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-      run: |
-        ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
-          --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
-          --parallel=5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksum-arm64
+          path: ${{ env.ALLINONE_PATH }}.sha256
+          retention-days: 3
 
   build-k8s:
     name: build-k8s
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'k8s') }}
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
 
-    - name: Set up ossutil
-      run: |
-        case "${{ runner.arch }}" in
-          X64) arch=amd64 ;;
-          ARM64) arch=arm64 ;;
-          *) echo "Unsupported runner architecture: ${{ runner.arch }}"; exit 1 ;;
-        esac
-        archive="ossutil-${OSSUTIL_VERSION}-linux-${arch}"
-        curl --fail --show-error --location \
-          --retry 3 --connect-timeout 10 --max-time 300 \
-          --output "${archive}.zip" \
-          "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
-        unzip -q "${archive}.zip"
-        sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
-        ossutil version
+      - name: Set up ossutil
+        run: |
+          set -euo pipefail
+          archive="ossutil-${OSSUTIL_VERSION}-linux-amd64"
+          curl --fail --show-error --location \
+            --retry 3 --connect-timeout 10 --max-time 300 \
+            --output "${archive}.zip" \
+            "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
+          unzip -q "${archive}.zip"
+          sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
-    - run: |
-        chartsFolder=$(pwd)/charts
+      - name: Build k8s offline bundle
+        run: |
+          set -euo pipefail
+          chartsFolder="$(pwd)/charts"
+          cp -r .github/all-in-one/k8s/ all-in-one && cd all-in-one
+          bash build.sh "${chartsFolder}" "${{ needs.resolve.outputs.version }}"
+          ls -lh "${ALLINONE_PATH}"
+          (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
-        cp -r .github/all-in-one/k8s/ all-in-one && cd all-in-one
+      - name: Sync k8s-all-in-one.tar & sha256 to OSS
+        timeout-minutes: 120
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_REGION: cn-shenzhen
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
+            --parallel=5
+          ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
+            --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-        bash build.sh $chartsFolder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksum-k8s
+          path: ${{ env.ALLINONE_PATH }}.sha256
+          retention-days: 3
 
-        ls -l
+  publish-checksums:
+    name: Attach Offline Bundle Checksums to Release
+    needs: [resolve, build-amd64, build-arm64, build-k8s]
+    if: ${{ always() && needs.resolve.outputs.should_run == 'true' && (needs.build-amd64.result == 'success' || needs.build-arm64.result == 'success' || needs.build-k8s.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checksum-*
+          path: /tmp/checksums
+          merge-multiple: true
 
-    - name: Sync k8s-all-in-one.tar to OSS
-      timeout-minutes: 120
-      env:
-        OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-        OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
-        OSS_REGION: cn-shenzhen
-        OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-      run: |
-        ossutil cp "${ALLINONE_PATH}" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}" \
-          --force --connect-timeout 30 --read-timeout 120 --retry-times 10 \
-          --parallel=5
+      - name: Upload checksum assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(/tmp/checksums/*.sha256)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::warning::No .sha256 files found to attach."
+            exit 0
+          fi
+          gh release upload "${TAG}" "${files[@]}" --clobber
