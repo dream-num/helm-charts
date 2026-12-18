@@ -1,11 +1,8 @@
-name: 🍰 Release
+name: 🍰 Release (Legacy Emergency Fallback)
 
-run-name: Release ${{ github.event.inputs.version || github.ref_name }}
+run-name: Legacy Release ${{ github.event.inputs.version || github.ref_name }}
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       release-docker-compose:

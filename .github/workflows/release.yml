@@ -1,0 +1,345 @@
+name: 🍰 Release
+
+run-name: "Release v${{ inputs.version }}${{ inputs.dry_run && ' (dry-run)' || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact release version without leading v (must match charts/univer-stack/Chart.yaml, e.g. 1.7.0-alpha.3 or 1.6.4)"
+        required: true
+        type: string
+      dry_run:
+        description: "Run all validations, packaging, SQL extraction, and attestation generation without uploading or tagging"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  OSSUTIL_VERSION: 2.3.0
+
+jobs:
+  prepare:
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+    name: Prepare & Validate Contract
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      tag: ${{ steps.validate.outputs.tag }}
+      release_type: ${{ steps.validate.outputs.release_type }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate version contract and tag immutability
+        id: validate
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION#v}"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer version: ${INPUT_VERSION}"
+            exit 1
+          fi
+
+          CHART_VERSION="$(sed -nE 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/p' charts/univer-stack/Chart.yaml | head -n 1)"
+          if [[ -z "${CHART_VERSION}" ]]; then
+            echo "::error::Failed to read version from charts/univer-stack/Chart.yaml"
+            exit 1
+          fi
+          if [[ "${VERSION}" != "${CHART_VERSION}" ]]; then
+            echo "::error::Version mismatch: inputs.version=${VERSION} != charts/univer-stack/Chart.yaml (${CHART_VERSION})"
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
+            if [[ "${DRY_RUN}" == "true" ]]; then
+              echo "::warning::Tag ${TAG} already exists on origin (continuing because dry_run=true)"
+            else
+              echo "::error::Immutable tag ${TAG} already exists on origin; refusing to overwrite."
+              exit 1
+            fi
+          fi
+
+          if [[ "${VERSION}" =~ -(alpha|beta|rc|nightly|next|experimental)\. ]]; then
+            RELEASE_TYPE="${BASH_REMATCH[1]}"
+          else
+            RELEASE_TYPE="stable"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "Validated version=${VERSION}, tag=${TAG}, release_type=${RELEASE_TYPE}, dry_run=${DRY_RUN}"
+
+  publish-versioned:
+    name: Package, Attest & Publish Versioned Core
+    runs-on: ubuntu-latest
+    needs: [prepare]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Package docker-compose tarball
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-out
+          (
+            cd docker-compose
+            tar -czf "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz" * .[!.]*
+          )
+          ls -lh "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz"
+
+      - name: Extract SQL from immutable universer-sql image and package SQL tarball
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          UNIVERSER_SQL_VERSION="$(sed -nE 's/^UNIVERSER_SQL_VERSION=([^[:space:]#]+).*/\1/p' docker-compose/.env | head -n 1)"
+          if [[ -z "${UNIVERSER_SQL_VERSION}" ]]; then
+            echo "::error::Missing UNIVERSER_SQL_VERSION in docker-compose/.env"
+            exit 1
+          fi
+          SQL_IMAGE="univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/release/universer-sql:${UNIVERSER_SQL_VERSION}"
+          echo "Extracting /all-sql from public image ${SQL_IMAGE}"
+
+          rm -rf /tmp/sql
+          mkdir -p /tmp/sql
+          CID="$(docker create --platform linux/amd64 "${SQL_IMAGE}")"
+          trap 'docker rm -f "${CID}" >/dev/null 2>&1 || true' EXIT
+          docker cp "${CID}:/all-sql/." /tmp/sql/
+
+          for sql_file in postgresql.sql mysql.sql gaussdb.sql dameng.sql shentong.sql; do
+            if [[ ! -s "/tmp/sql/${sql_file}" ]]; then
+              echo "::error::Missing or empty ${sql_file} in ${SQL_IMAGE}:/all-sql (requires universer-sql >= 0.0.27)"
+              exit 1
+            fi
+          done
+
+          cp -r temporal-sql /tmp/sql/
+          (
+            cd /tmp/sql
+            tar -czf "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz" *
+          )
+          ls -lh "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz"
+
+      - name: Generate SHA256SUMS and IMAGE_DIGESTS.txt
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/generate-attestation.ts \
+            --out-dir /tmp/release-out \
+            --compose-dir docker-compose \
+            --tar "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz" \
+            --tar "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz"
+
+          {
+            echo "### Release Attestation (${{ needs.prepare.outputs.tag }})"
+            echo ""
+            echo "#### SHA256SUMS"
+            echo '```text'
+            cat /tmp/release-out/SHA256SUMS
+            echo '```'
+            echo "#### IMAGE_DIGESTS.txt"
+            echo '```text'
+            cat /tmp/release-out/IMAGE_DIGESTS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up ossutil
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          archive="ossutil-${OSSUTIL_VERSION}-linux-amd64"
+          curl --fail --show-error --location \
+            --retry 3 --connect-timeout 10 --max-time 300 \
+            --output "${archive}.zip" \
+            "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
+          unzip -q "${archive}.zip"
+          sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
+          ossutil version
+
+      - name: Upload versioned core bundles & attestation files to OSS
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_REGION: cn-shenzhen
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          for f in \
+            "univer-server-docker-compose-v${VERSION}.tar.gz" \
+            "univer-server-sql-v${VERSION}.tar.gz" \
+            "SHA256SUMS" \
+            "IMAGE_DIGESTS.txt"; do
+            ossutil cp "/tmp/release-out/${f}" "oss://${OSS_BUCKET}/releases/v${VERSION}/${f}" \
+              --force --connect-timeout 30 --read-timeout 120 --retry-times 5
+          done
+
+      - name: Set up Helm
+        if: ${{ !inputs.dry_run }}
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.12.0
+
+      - name: Login to Aliyun Container Registry (ACR)
+        if: ${{ !inputs.dry_run }}
+        uses: aliyun/acr-login@v1
+        with:
+          login-server: univer-acr-registry.cn-shenzhen.cr.aliyuncs.com
+          region-id: cn-shenzhen
+          username: "${{ secrets.REGISTRY_USERNAME }}"
+          password: "${{ secrets.REGISTRY_PASSWORD }}"
+
+      - name: Publish Helm charts to OCI registry
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          helm repo add istio https://blob.istio.io/istio-release/charts
+          helm repo update
+          make all REGISTRY=univer-acr-registry.cn-shenzhen.cr.aliyuncs.com
+
+      - name: Upload attestation artifact for finalize
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-attestation
+          path: |
+            /tmp/release-out/SHA256SUMS
+            /tmp/release-out/IMAGE_DIGESTS.txt
+          retention-days: 7
+
+  finalize:
+    name: Tag & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [prepare, publish-versioned]
+    if: ${{ !inputs.dry_run }}
+    steps:
+      - name: Download attestation files
+        uses: actions/download-artifact@v4
+        with:
+          name: release-attestation
+          path: /tmp/release-attestation
+
+      - name: Create immutable annotated Git tag
+        uses: dream-num/release-actions/tag-release@v1
+        with:
+          tag: ${{ needs.prepare.outputs.tag }}
+          commit: ${{ github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          checkout: "false"
+
+      - name: Create GitHub Release with SHA256SUMS & IMAGE_DIGESTS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [[ "${RELEASE_TYPE}" != "stable" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          cat > /tmp/release-notes.md <<EOF
+          ## Univer Server Deployment Release \`${TAG}\`
+
+          ### Verification (Checksums & Immutable Image Digests)
+          Download \`SHA256SUMS\` and \`IMAGE_DIGESTS.txt\` from the release assets below to verify OSS tarballs and container image digests:
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
+          EOF
+
+          gh release create "${TAG}" \
+            /tmp/release-attestation/SHA256SUMS \
+            /tmp/release-attestation/IMAGE_DIGESTS.txt \
+            --title "${TAG}" \
+            --notes-file /tmp/release-notes.md \
+            ${PRERELEASE_FLAG}
+
+      - name: Upload release-meta handoff artifact for all-in-one.yml
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-meta
+          printf '{"tag":"%s","version":"%s","commit":"%s"}\n' "${TAG}" "${VERSION}" "${COMMIT}" > /tmp/release-meta/release-meta.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-meta
+          path: /tmp/release-meta/release-meta.json
+          retention-days: 7
+
+  promote-latest:
+    name: Promote Stable Latest Pointers
+    runs-on: ubuntu-latest
+    needs: [prepare, finalize]
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.release_type == 'stable' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up ossutil
+        run: |
+          set -euo pipefail
+          archive="ossutil-${OSSUTIL_VERSION}-linux-amd64"
+          curl --fail --show-error --location \
+            --retry 3 --connect-timeout 10 --max-time 300 \
+            --output "${archive}.zip" \
+            "https://gosspublic.alicdn.com/ossutil/v2/${OSSUTIL_VERSION}/${archive}.zip"
+          unzip -q "${archive}.zip"
+          sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
+
+      - name: Server-side copy versioned tarballs to releases/latest/
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_REGION: cn-shenzhen
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          ossutil cp \
+            "oss://${OSS_BUCKET}/releases/v${VERSION}/univer-server-docker-compose-v${VERSION}.tar.gz" \
+            "oss://${OSS_BUCKET}/releases/latest/univer-server-docker-compose-latest.tar.gz" \
+            --force --retry-times 5
+          ossutil cp \
+            "oss://${OSS_BUCKET}/releases/v${VERSION}/univer-server-sql-v${VERSION}.tar.gz" \
+            "oss://${OSS_BUCKET}/releases/latest/univer-server-sql-latest.tar.gz" \
+            --force --retry-times 5
+
+      - name: Publish install scripts (Shenzhen & US East)
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.S3_ACCESS_KEY_SECRET }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+        run: |
+          set -euo pipefail
+          OSS_REGION=cn-shenzhen ossutil cp install.sh "oss://${OSS_BUCKET}/tool/install.sh" --force --retry-times 5
+          OSS_REGION=cn-shenzhen ossutil cp get-universer.sh "oss://${OSS_BUCKET}/tool/get-universer.sh" --force --retry-times 5
+          OSS_REGION=cn-shenzhen ossutil cp get-docker/get-docker-official-script.sh "oss://${OSS_BUCKET}/tool/get-docker-official-script.sh" --force --retry-times 5
+          OSS_REGION=cn-shenzhen ossutil cp get-docker/get-docker.sh "oss://${OSS_BUCKET}/tool/get-docker.sh" --force --retry-times 5
+          OSS_REGION=us-east-1 ossutil cp install.sh "oss://release-univer-us-east/tool/install.sh" --force --retry-times 5
+          OSS_REGION=us-east-1 ossutil cp get-universer.sh "oss://release-univer-us-east/tool/get-universer.sh" --force --retry-times 5

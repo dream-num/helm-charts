@@ -2,6 +2,7 @@
 set -euo pipefail
 
 chartsFolder=${1:-./../../../charts}
+RELEASE_VERSION=${2:-}
 
 ls $chartsFolder
 
@@ -14,7 +15,9 @@ UNIVER_COLLABORATION_VERSION=$(cat $chartsFolder/collaboration-server/values.yam
 UNIVER_COLLABORATION_LITE_VERSION=$(cat $chartsFolder/collaboration-demo/values.yaml | docker run --rm -i $YQ e '.image.tag' -)
 UNIVER_WORKER_EXCHANGE_VERSION=$(cat $chartsFolder/univer-stack/values.yaml | docker run --rm -i $YQ e '.worker.image.tag' -)
 
+RELEASE_VERSION="${RELEASE_VERSION:-${UNIVERSER_VERSION}}"
 echo "UNIVERSER_VERSION: $UNIVERSER_VERSION"
+echo "RELEASE_VERSION: $RELEASE_VERSION"
 
 sed -i -e 's/${UNIVERSER_VERSION}/'${UNIVERSER_VERSION}'/g' image-list.sh
 sed -i 's/${UNIVERSER_SQL_VERSION}/'${UNIVERSER_SQL_VERSION}'/g' image-list.sh
@@ -89,7 +92,7 @@ helm_pull_with_retry() {
     return 1
 }
 
-helm_pull_with_retry oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-stack --version "${UNIVERSER_VERSION}" --destination .
+helm_pull_with_retry oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-stack --version "${RELEASE_VERSION}" --destination .
 
 helm_pull_with_retry oci://univer-acr-registry.cn-shenzhen.cr.aliyuncs.com/helm-charts/univer-observability --destination .
 
@@ -99,19 +102,19 @@ if [[ -z "$chart" || ! -f "$chart" ]]; then
     exit 1
 fi
 
-tar -cvf "k8s-all-in-one.${UNIVERSER_VERSION}.tar" \
+tar -cvf "k8s-all-in-one.${RELEASE_VERSION}.tar" \
     univer-image.tar.gz \
     "$chart" \
     univer-observability-*.tgz \
     image-list.sh load-image.sh
 
-tar_entries=$(tar -tf "k8s-all-in-one.${UNIVERSER_VERSION}.tar")
+tar_entries=$(tar -tf "k8s-all-in-one.${RELEASE_VERSION}.tar")
 for req in "univer-image.tar.gz" "univer-stack-" "univer-observability-" "load-image.sh"; do
     if ! grep -q "$req" <<<"$tar_entries"; then
-        echo "ERROR: k8s-all-in-one.${UNIVERSER_VERSION}.tar missing required entry matching: $req" >&2
+        echo "ERROR: k8s-all-in-one.${RELEASE_VERSION}.tar missing required entry matching: $req" >&2
         exit 1
     fi
 done
 
-echo "ALLINONE_PATH=$(echo $PWD/k8s-all-in-one.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
-echo "ALLINONE_TAR=$(echo k8s-all-in-one.${UNIVERSER_VERSION}.tar)" >> $GITHUB_ENV
+echo "ALLINONE_PATH=$(echo $PWD/k8s-all-in-one.${RELEASE_VERSION}.tar)" >> $GITHUB_ENV
+echo "ALLINONE_TAR=$(echo k8s-all-in-one.${RELEASE_VERSION}.tar)" >> $GITHUB_ENV
