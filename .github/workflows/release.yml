@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Exact release version without leading v (must match charts/univer-stack/Chart.yaml, e.g. 1.7.0-alpha.3 or 1.6.4)"
+        description: "Exact release version without 'v' (matches Chart.yaml)"
         required: true
         type: string
       dry_run:
-        description: "Run all validations, packaging, SQL extraction, and attestation generation without uploading or tagging"
+        description: "Validate and package without uploading or tagging"
         required: false
         default: false
         type: boolean
@@ -34,8 +34,13 @@ jobs:
       version: ${{ steps.validate.outputs.version }}
       tag: ${{ steps.validate.outputs.tag }}
       release_type: ${{ steps.validate.outputs.release_type }}
+      should_promote_latest: ${{ steps.validate.outputs.should_promote_latest }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
       - name: Validate version contract and tag immutability
         id: validate
@@ -72,14 +77,45 @@ jobs:
 
           if [[ "${VERSION}" =~ -(alpha|beta|rc|nightly|next|experimental)\. ]]; then
             RELEASE_TYPE="${BASH_REMATCH[1]}"
+          elif [[ "${VERSION}" == *-* ]]; then
+            RELEASE_TYPE="prerelease"
           else
             RELEASE_TYPE="stable"
+          fi
+
+          SHOULD_PROMOTE_LATEST="false"
+          if [[ "${RELEASE_TYPE}" == "stable" ]]; then
+            REMOTE_TAGS="$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '{print $2}' | sed 's|^refs/tags/||')"
+            SHOULD_PROMOTE_LATEST="$(VERSION="${VERSION}" REMOTE_TAGS="${REMOTE_TAGS}" node -e '
+              const parse = (v) => v.split(".").map(Number);
+              const cmp = (a, b) => {
+                for (let i = 0; i < 3; i++) {
+                  if (a[i] !== b[i]) return a[i] - b[i];
+                }
+                return 0;
+              };
+              const target = parse(process.env.VERSION);
+              const stableTags = (process.env.REMOTE_TAGS || "")
+                .split(/\r?\n/)
+                .map((t) => t.trim())
+                .filter((t) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(t))
+                .map((t) => t.slice(1));
+              let highest = null;
+              for (const s of stableTags) {
+                const p = parse(s);
+                if (!highest || cmp(p, highest.p) > 0) highest = { s, p };
+              }
+              const promote = !highest || cmp(target, highest.p) >= 0;
+              console.error(`Latest guard: target=${process.env.VERSION}, highest_stable=${highest ? highest.s : "(none)"}, promote_latest=${promote}`);
+              console.log(promote ? "true" : "false");
+            ')"
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
-          echo "Validated version=${VERSION}, tag=${TAG}, release_type=${RELEASE_TYPE}, dry_run=${DRY_RUN}"
+          echo "should_promote_latest=${SHOULD_PROMOTE_LATEST}" >> "$GITHUB_OUTPUT"
+          echo "Validated version=${VERSION}, tag=${TAG}, release_type=${RELEASE_TYPE}, should_promote_latest=${SHOULD_PROMOTE_LATEST}, dry_run=${DRY_RUN}"
 
   publish-versioned:
     name: Package, Attest & Publish Versioned Core
@@ -88,7 +124,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -297,7 +333,7 @@ jobs:
     name: Promote Stable Latest Pointers
     runs-on: ubuntu-latest
     needs: [prepare, finalize]
-    if: ${{ !inputs.dry_run && needs.prepare.outputs.release_type == 'stable' }}
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.should_promote_latest == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
