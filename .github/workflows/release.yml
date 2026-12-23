@@ -1,14 +1,13 @@
 name: 🍰 Release
 
-run-name: "${{ github.event_name == 'workflow_dispatch' && format('Release v{0}{1}', inputs.version, inputs.dry_run && ' (dry-run)' || '') || format('Auto Release ({0})', github.ref_name) }}"
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('Release v{0}{1}', inputs.version, inputs.dry_run && ' (dry-run)' || '') || format('Auto Release ({0})', github.event.pull_request.base.ref) }}"
 
 on:
-  push:
+  pull_request:
+    types: [closed]
     branches:
       - main
       - "release/*"
-    paths:
-      - "charts/univer-stack/Chart.yaml"
   workflow_dispatch:
     inputs:
       version:
@@ -22,7 +21,7 @@ on:
         type: boolean
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ github.event.pull_request.base.ref || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -33,17 +32,26 @@ env:
 
 jobs:
   prepare:
-    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.pull_request.base.ref == 'main' || startsWith(github.event.pull_request.base.ref, 'release/')) &&
+       (github.event.pull_request.head.ref == 'sync/public-charts' || startsWith(github.event.pull_request.head.ref, 'sync/public-charts-')))
     name: Prepare & Validate Contract
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.validate.outputs.should_release }}
+      target_sha: ${{ steps.validate.outputs.target_sha }}
       version: ${{ steps.validate.outputs.version }}
       tag: ${{ steps.validate.outputs.tag }}
       release_type: ${{ steps.validate.outputs.release_type }}
       should_promote_latest: ${{ steps.validate.outputs.should_promote_latest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -53,17 +61,24 @@ jobs:
         id: validate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
           INPUT_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid target commit SHA: ${TARGET_SHA}"
+            exit 1
+          fi
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+
           CHART_VERSION="$(sed -nE 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/p' charts/univer-stack/Chart.yaml | head -n 1)"
           if [[ -z "${CHART_VERSION}" ]]; then
             echo "::error::Failed to read version from charts/univer-stack/Chart.yaml"
             exit 1
           fi
 
-          if [[ "${EVENT_NAME}" == "push" ]]; then
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
             VERSION="${CHART_VERSION#v}"
             DRY_RUN="false"
           else
@@ -78,15 +93,15 @@ jobs:
             echo "::error::Invalid SemVer version: ${VERSION}"
             exit 1
           fi
-          if [[ "${VERSION}" =~ (^|[-.])insiders?([- .]|$) ]]; then
+          if [[ "${VERSION,,}" =~ (^|[-.])insiders?([- .]|$) ]]; then
             echo "::error::Refusing to release insider version: ${VERSION}"
             exit 1
           fi
 
           TAG="v${VERSION}"
           if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
-            if [[ "${EVENT_NAME}" == "push" ]]; then
-              echo "Tag ${TAG} already exists on origin; skipping auto-release on push."
+            if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+              echo "Tag ${TAG} already exists on origin; skipping auto-release on merged sync PR."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             elif [[ "${DRY_RUN}" == "true" ]]; then
@@ -147,6 +162,8 @@ jobs:
     if: ${{ needs.prepare.outputs.should_release == 'true' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -302,7 +319,7 @@ jobs:
         uses: dream-num/release-actions/tag-release@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
-          commit: ${{ github.sha }}
+          commit: ${{ needs.prepare.outputs.target_sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           checkout: "false"
 
@@ -341,7 +358,7 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ needs.prepare.outputs.target_sha }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/release-meta
@@ -360,6 +377,8 @@ jobs:
     if: ${{ needs.prepare.outputs.should_release == 'true' && !inputs.dry_run && needs.prepare.outputs.should_promote_latest == 'true' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
 
       - name: Set up ossutil
         run: |
