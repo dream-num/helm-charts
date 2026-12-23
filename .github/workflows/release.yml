@@ -1,8 +1,14 @@
 name: 🍰 Release
 
-run-name: "Release v${{ inputs.version }}${{ inputs.dry_run && ' (dry-run)' || '' }}"
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('Release v{0}{1}', inputs.version, inputs.dry_run && ' (dry-run)' || '') || format('Auto Release ({0})', github.ref_name) }}"
 
 on:
+  push:
+    branches:
+      - main
+      - "release/*"
+    paths:
+      - "charts/univer-stack/Chart.yaml"
   workflow_dispatch:
     inputs:
       version:
@@ -31,6 +37,7 @@ jobs:
     name: Prepare & Validate Contract
     runs-on: ubuntu-latest
     outputs:
+      should_release: ${{ steps.validate.outputs.should_release }}
       version: ${{ steps.validate.outputs.version }}
       tag: ${{ steps.validate.outputs.tag }}
       release_type: ${{ steps.validate.outputs.release_type }}
@@ -45,35 +52,51 @@ jobs:
       - name: Validate version contract and tag immutability
         id: validate
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_VERSION#v}"
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid SemVer version: ${INPUT_VERSION}"
-            exit 1
-          fi
-
           CHART_VERSION="$(sed -nE 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/p' charts/univer-stack/Chart.yaml | head -n 1)"
           if [[ -z "${CHART_VERSION}" ]]; then
             echo "::error::Failed to read version from charts/univer-stack/Chart.yaml"
             exit 1
           fi
-          if [[ "${VERSION}" != "${CHART_VERSION}" ]]; then
-            echo "::error::Version mismatch: inputs.version=${VERSION} != charts/univer-stack/Chart.yaml (${CHART_VERSION})"
+
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            VERSION="${CHART_VERSION#v}"
+            DRY_RUN="false"
+          else
+            VERSION="${INPUT_VERSION#v}"
+            if [[ "${VERSION}" != "${CHART_VERSION}" ]]; then
+              echo "::error::Version mismatch: inputs.version=${VERSION} != charts/univer-stack/Chart.yaml (${CHART_VERSION})"
+              exit 1
+            fi
+          fi
+
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer version: ${VERSION}"
+            exit 1
+          fi
+          if [[ "${VERSION}" =~ (^|[-.])insiders?([- .]|$) ]]; then
+            echo "::error::Refusing to release insider version: ${VERSION}"
             exit 1
           fi
 
           TAG="v${VERSION}"
           if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
-            if [[ "${DRY_RUN}" == "true" ]]; then
+            if [[ "${EVENT_NAME}" == "push" ]]; then
+              echo "Tag ${TAG} already exists on origin; skipping auto-release on push."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            elif [[ "${DRY_RUN}" == "true" ]]; then
               echo "::warning::Tag ${TAG} already exists on origin (continuing because dry_run=true)"
             else
               echo "::error::Immutable tag ${TAG} already exists on origin; refusing to overwrite."
               exit 1
             fi
           fi
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
 
           if [[ "${VERSION}" =~ -(alpha|beta|rc|nightly|next|experimental)\. ]]; then
             RELEASE_TYPE="${BASH_REMATCH[1]}"
@@ -121,6 +144,7 @@ jobs:
     name: Package, Attest & Publish Versioned Core
     runs-on: ubuntu-latest
     needs: [prepare]
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -266,7 +290,7 @@ jobs:
     name: Tag & Publish GitHub Release
     runs-on: ubuntu-latest
     needs: [prepare, publish-versioned]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ needs.prepare.outputs.should_release == 'true' && !inputs.dry_run }}
     steps:
       - name: Download attestation files
         uses: actions/download-artifact@v4
@@ -333,7 +357,7 @@ jobs:
     name: Promote Stable Latest Pointers
     runs-on: ubuntu-latest
     needs: [prepare, finalize]
-    if: ${{ !inputs.dry_run && needs.prepare.outputs.should_promote_latest == 'true' }}
+    if: ${{ needs.prepare.outputs.should_release == 'true' && !inputs.dry_run && needs.prepare.outputs.should_promote_latest == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
