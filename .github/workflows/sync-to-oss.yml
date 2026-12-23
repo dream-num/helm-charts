@@ -82,8 +82,8 @@ jobs:
         dest: 'releases/latest/univer-server-docker-compose-latest.tar.gz'
         bucket: ${{secrets.OSS_BUCKET}}
         region: "oss-cn-shenzhen"
-        accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-        accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+        accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+        accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       if: ${{ needs.prepare.outputs.release_type == 'stable' }}
 
     - name: Sync univer-server-docker-compose-v${{ needs.prepare.outputs.version }}.tar.gz to OSS
@@ -93,8 +93,8 @@ jobs:
         dest: 'releases/v${{ needs.prepare.outputs.version }}/univer-server-docker-compose-v${{ needs.prepare.outputs.version }}.tar.gz'
         bucket: ${{secrets.OSS_BUCKET}}
         region: "oss-cn-shenzhen"
-        accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-        accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+        accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+        accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
 
   release-install-script:
     name: Release install script
@@ -111,8 +111,8 @@ jobs:
           dest: tool/install.sh
           bucket: ${{secrets.OSS_BUCKET}}
           region: "oss-cn-shenzhen"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       - name: Release get-universer.sh
         uses: hexf00/upload-to-oss@v1
         with:
@@ -120,8 +120,8 @@ jobs:
           dest: tool/get-universer.sh
           bucket: ${{secrets.OSS_BUCKET}}
           region: "oss-cn-shenzhen"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       - name: Release install.sh (US)
         uses: hexf00/upload-to-oss@v1
         with:
@@ -129,8 +129,8 @@ jobs:
           dest: tool/install.sh
           bucket: "release-univer-us-east"
           region: "oss-us-east-1"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       - name: Release get-universer.sh (US)
         uses: hexf00/upload-to-oss@v1
         with:
@@ -138,8 +138,8 @@ jobs:
           dest: tool/get-universer.sh
           bucket: "release-univer-us-east"
           region: "oss-us-east-1"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       - name: Release get-docker/get-docker-official-script.sh
         uses: hexf00/upload-to-oss@v1
         with:
@@ -147,8 +147,8 @@ jobs:
           dest: tool/get-docker-official-script.sh
           bucket: ${{secrets.OSS_BUCKET}}
           region: "oss-cn-shenzhen"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       - name: Release get-docker/get-docker.sh
         uses: hexf00/upload-to-oss@v1
         with:
@@ -156,8 +156,8 @@ jobs:
           dest: tool/get-docker.sh
           bucket: ${{secrets.OSS_BUCKET}}
           region: "oss-cn-shenzhen"
-          accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-          accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+          accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+          accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
 
   release-helm-chart:
     name: Release helm chart
@@ -220,8 +220,8 @@ jobs:
         dest: 'releases/latest/univer-server-sql-latest.tar.gz'
         bucket: ${{secrets.OSS_BUCKET}}
         region: "oss-cn-shenzhen"
-        accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-        accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+        accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+        accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
       if: ${{ needs.prepare.outputs.release_type == 'stable' }}
       
     - name: Release univer-server-v${{ needs.prepare.outputs.version }}-sql.tar.gz
@@ -231,5 +231,5 @@ jobs:
         dest: 'releases/v${{ needs.prepare.outputs.version }}/univer-server-sql-v${{ needs.prepare.outputs.version }}.tar.gz'
         bucket: ${{secrets.OSS_BUCKET}}
         region: "oss-cn-shenzhen"
-        accessKeyId: ${{secrets.S3_ACCESS_KEY_ID}}
-        accessKeySecret: ${{secrets.S3_ACCESS_KEY_SECRET}}
+        accessKeyId: ${{secrets.ALIYUN_ACCESS_KEY_ID}}
+        accessKeySecret: ${{secrets.ALIYUN_ACCESS_KEY_SECRET}}
