@@ -3,9 +3,8 @@ name: ☀️ AllInOne
 run-name: "AllInOne ${{ inputs.tag || github.event.workflow_run.display_title || github.ref_name }}"
 
 on:
-  workflow_run:
-    workflows: ["🍰 Release"]
-    types: [completed]
+  # Primary offline bundle builds run on Shenzhen VPC Spot Runners in helm-chart-private.
+  # Keep manual workflow_dispatch here as an emergency public fallback only.
   workflow_dispatch:
     inputs:
       tag:
@@ -127,6 +126,10 @@ jobs:
           set -euo pipefail
           cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
           bash build.sh amd64 "${{ needs.resolve.outputs.version }}"
+
+      - name: Generate amd64 checksum
+        run: |
+          set -euo pipefail
           ls -lh "${ALLINONE_PATH}"
           (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
@@ -177,6 +180,10 @@ jobs:
           set -euo pipefail
           cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
           bash build.sh arm64 "${{ needs.resolve.outputs.version }}"
+
+      - name: Generate arm64 checksum
+        run: |
+          set -euo pipefail
           ls -lh "${ALLINONE_PATH}"
           (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
@@ -228,6 +235,10 @@ jobs:
           chartsFolder="$(pwd)/charts"
           cp -r .github/all-in-one/k8s/ all-in-one && cd all-in-one
           bash build.sh "${chartsFolder}" "${{ needs.resolve.outputs.version }}"
+
+      - name: Generate k8s checksum
+        run: |
+          set -euo pipefail
           ls -lh "${ALLINONE_PATH}"
           (cd "$(dirname "${ALLINONE_PATH}")" && sha256sum "$(basename "${ALLINONE_PATH}")" > "${ALLINONE_PATH}.sha256")
 
