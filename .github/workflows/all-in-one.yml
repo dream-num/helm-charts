@@ -33,6 +33,7 @@ env:
 jobs:
   resolve:
     name: Resolve Release Tag
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.meta.outputs.should_run }}
@@ -46,18 +47,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
-          if [[ "${CONCLUSION}" != "success" ]]; then
-            echo "Upstream Release workflow concluded with '${CONCLUSION}'; skipping AllInOne."
-            echo "has_meta=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           ARTIFACT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
             --jq '.artifacts[] | select(.name=="release-meta" and .expired==false) | .id' | head -n 1 || true)"
           if [[ -z "${ARTIFACT_ID}" ]]; then
-            echo "No release-meta artifact found (upstream was dry_run=true); skipping AllInOne."
+            echo "No release-meta artifact found (upstream was dry_run=true, skipped release, or artifact expired); skipping AllInOne."
             echo "has_meta=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
