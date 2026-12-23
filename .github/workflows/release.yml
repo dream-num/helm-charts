@@ -305,7 +305,7 @@ jobs:
 
       - name: Upload attestation artifact for finalize
         if: ${{ !inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-attestation
           path: |
@@ -322,7 +322,7 @@ jobs:
       contents: write
     steps:
       - name: Download attestation files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-attestation
           path: /tmp/release-attestation
@@ -376,7 +376,7 @@ jobs:
           mkdir -p /tmp/release-meta
           printf '{"tag":"%s","version":"%s","commit":"%s"}\n' "${TAG}" "${VERSION}" "${COMMIT}" > /tmp/release-meta/release-meta.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-meta
           path: /tmp/release-meta/release-meta.json

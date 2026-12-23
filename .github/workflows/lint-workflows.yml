@@ -1,0 +1,48 @@
+name: Lint Workflows
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "**/*npmrc*"
+      - "**/Dockerfile*"
+      - "**/*.dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-workflows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install and run actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          set -euo pipefail
+          tmp_dir="$RUNNER_TEMP/actionlint"
+          mkdir -p "$tmp_dir"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          checksums="actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          base_url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          curl -fsSL "$base_url/$archive" -o "$tmp_dir/$archive"
+          curl -fsSL "$base_url/$checksums" -o "$tmp_dir/$checksums"
+          (cd "$tmp_dir" && sha256sum -c --ignore-missing "$checksums")
+          tar -xzf "$tmp_dir/$archive" -C "$tmp_dir" actionlint
+          "$tmp_dir/actionlint" -color
+
+      - name: Lint release workflows
+        uses: dream-num/release-actions/lint-release-workflows@v1

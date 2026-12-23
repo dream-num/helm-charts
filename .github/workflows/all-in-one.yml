@@ -59,7 +59,7 @@ jobs:
 
       - name: Download release-meta artifact
         if: ${{ github.event_name == 'workflow_run' && steps.check.outputs.has_meta == 'true' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-meta
           run-id: ${{ github.event.workflow_run.id }}
@@ -148,7 +148,7 @@ jobs:
           ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
             --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: checksum-amd64
           path: ${{ env.ALLINONE_PATH }}.sha256
@@ -202,7 +202,7 @@ jobs:
           ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
             --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: checksum-arm64
           path: ${{ env.ALLINONE_PATH }}.sha256
@@ -257,7 +257,7 @@ jobs:
           ossutil cp "${ALLINONE_PATH}.sha256" "oss://${OSS_BUCKET}/release/${ALLINONE_TAR}.sha256" \
             --force --connect-timeout 30 --read-timeout 120 --retry-times 5
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: checksum-k8s
           path: ${{ env.ALLINONE_PATH }}.sha256
@@ -269,7 +269,7 @@ jobs:
     if: ${{ always() && needs.resolve.outputs.should_run == 'true' && (needs.build-amd64.result == 'success' || needs.build-arm64.result == 'success' || needs.build-k8s.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: checksum-*
           path: /tmp/checksums
