@@ -134,6 +134,7 @@ jobs:
           SHOULD_PROMOTE_LATEST="false"
           if [[ "${RELEASE_TYPE}" == "stable" ]]; then
             REMOTE_TAGS="$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '{print $2}' | sed 's|^refs/tags/||')"
+            # shellcheck disable=SC2016
             SHOULD_PROMOTE_LATEST="$(VERSION="${VERSION}" REMOTE_TAGS="${REMOTE_TAGS}" node -e '
               const parse = (v) => v.split(".").map(Number);
               const cmp = (a, b) => {
@@ -159,10 +160,12 @@ jobs:
             ')"
           fi
 
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
-          echo "should_promote_latest=${SHOULD_PROMOTE_LATEST}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "release_type=${RELEASE_TYPE}"
+            echo "should_promote_latest=${SHOULD_PROMOTE_LATEST}"
+          } >> "$GITHUB_OUTPUT"
           echo "Validated version=${VERSION}, tag=${TAG}, release_type=${RELEASE_TYPE}, should_promote_latest=${SHOULD_PROMOTE_LATEST}, dry_run=${DRY_RUN}"
 
   publish-versioned:
@@ -187,7 +190,7 @@ jobs:
           mkdir -p /tmp/release-out
           (
             cd docker-compose
-            tar -czf "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz" * .[!.]*
+            tar -czf "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz" -- * .[!.]*
           )
           ls -lh "/tmp/release-out/univer-server-docker-compose-v${VERSION}.tar.gz"
 
@@ -220,7 +223,7 @@ jobs:
           cp -r temporal-sql /tmp/sql/
           (
             cd /tmp/sql
-            tar -czf "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz" *
+            tar -czf "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz" -- *
           )
           ls -lh "/tmp/release-out/univer-server-sql-v${VERSION}.tar.gz"
 

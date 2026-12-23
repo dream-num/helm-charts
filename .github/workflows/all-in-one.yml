@@ -94,10 +94,12 @@ jobs:
             exit 1
           fi
 
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "arch=${ARCH}" >> "$GITHUB_OUTPUT"
+          {
+            echo "should_run=true"
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "arch=${ARCH}"
+          } >> "$GITHUB_OUTPUT"
           echo "Resolved AllInOne target: tag=${TAG}, version=${VERSION}, arch=${ARCH}"
 
   build-amd64:
