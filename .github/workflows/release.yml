@@ -37,8 +37,8 @@ jobs:
       (github.event_name == 'pull_request' &&
        github.event.pull_request.merged == true &&
        github.event.pull_request.head.repo.full_name == github.repository &&
-       (github.event.pull_request.base.ref == 'main' || startsWith(github.event.pull_request.base.ref, 'release/')) &&
-       (github.event.pull_request.head.ref == 'sync/public-charts' || startsWith(github.event.pull_request.head.ref, 'sync/public-charts-')))
+       ((github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'sync/public-charts') ||
+        (startsWith(github.event.pull_request.base.ref, 'release/') && startsWith(github.event.pull_request.head.ref, 'sync/public-charts-'))))
     name: Prepare & Validate Contract
     runs-on: ubuntu-latest
     outputs:
@@ -61,11 +61,21 @@ jobs:
         id: validate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           TARGET_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
           INPUT_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          if [[ "${EVENT_NAME}" == "pull_request" && "${BASE_REF}" == release/* ]]; then
+            EXPECTED_HEAD="sync/public-charts-${BASE_REF#release/}"
+            if [[ "${HEAD_REF}" != "${EXPECTED_HEAD}" ]]; then
+              echo "Head branch ${HEAD_REF} does not match 1:1 sync branch ${EXPECTED_HEAD} for ${BASE_REF}; skipping auto-release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Invalid target commit SHA: ${TARGET_SHA}"
             exit 1
@@ -320,8 +330,7 @@ jobs:
         with:
           tag: ${{ needs.prepare.outputs.tag }}
           commit: ${{ needs.prepare.outputs.target_sha }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          checkout: "false"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create GitHub Release with SHA256SUMS & IMAGE_DIGESTS.txt
         env:
@@ -348,6 +357,7 @@ jobs:
           EOF
 
           gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
             /tmp/release-attestation/SHA256SUMS \
             /tmp/release-attestation/IMAGE_DIGESTS.txt \
             --title "${TAG}" \
