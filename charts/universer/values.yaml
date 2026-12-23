@@ -13,7 +13,7 @@ image:
   repository: release/universer
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: 1.7.0-alpha.2-fix.1 # VERSION
+  tag: 1.7.0 # VERSION
 
 imagePullSecrets: []
 # Use an existing Secret for container environment variables instead of creating one.
@@ -238,7 +238,7 @@ job:
     registry: univer-acr-registry.cn-shenzhen.cr.aliyuncs.com
     repository: release/universer-sql
     pullPolicy: IfNotPresent
-    tag: "0.0.27"
+    tag: "0.0.28"
 
 istio:
   enabled: false
