@@ -28,7 +28,7 @@ jobs:
       matrix:
         platform: [debian, fedora, ubuntu]
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
 
     - name: Test the repository
       run: |

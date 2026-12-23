@@ -38,19 +38,19 @@ jobs:
         id: version
         run: |
           if [[ "${{ github.event_name }}" == "push" ]]; then
-            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
           else
             version=${{ github.event.inputs.version }}
-            echo "version=${version#v}" >> $GITHUB_OUTPUT
+            echo "version=${version#v}" >> "$GITHUB_OUTPUT"
           fi
       - name: 🚚 Get release type
         id: release-type
         run: |
             if [[ ${{ steps.version.outputs.version }} =~ -(alpha|beta|rc|nightly|next|experimental)\. ]]; then
                 extracted_type="${BASH_REMATCH[1]}"
-                echo "value=$extracted_type" >> $GITHUB_OUTPUT
+                echo "value=$extracted_type" >> "$GITHUB_OUTPUT"
             else
-                echo "value=stable" >> $GITHUB_OUTPUT
+                echo "value=stable" >> "$GITHUB_OUTPUT"
             fi
       - name: Print Workflow Info
         run: |
@@ -73,7 +73,7 @@ jobs:
     - name: tar docker-compose.tar.gz
       run: |
         cd docker-compose
-        tar -czvf ~/docker-compose.tar.gz * .[!.]*
+        tar -czvf ~/docker-compose.tar.gz -- * .[!.]*
 
     - name: Sync univer-server-docker-compose-latest.tar.gz to OSS (latest)
       uses: hexf00/upload-to-oss@v1
@@ -211,7 +211,7 @@ jobs:
         cp -r temporal-sql /tmp/sql
 
         cd /tmp/sql
-        tar -czvf univer-sql.tar.gz *
+        tar -czvf univer-sql.tar.gz -- *
     
     - name: Release univer-server-sql-latest.tar.gz
       uses: hexf00/upload-to-oss@v1
