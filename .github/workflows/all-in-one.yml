@@ -1,10 +1,9 @@
 name: ☀️ AllInOne
 
-run-name: "AllInOne ${{ inputs.tag || github.event.workflow_run.display_title || github.ref_name }}"
+run-name: "AllInOne ${{ inputs.tag }} (${{ inputs.arch || 'all' }})"
 
 on:
-  # Primary offline bundle builds run on Shenzhen VPC Spot Runners in helm-chart-private.
-  # Keep manual workflow_dispatch here as an emergency public fallback only.
+  # Manual workflow_dispatch entry for building or retrying offline bundles.
   workflow_dispatch:
     inputs:
       tag:
@@ -22,9 +21,12 @@ on:
           - arm64
           - k8s
 
+concurrency:
+  group: all-in-one-${{ inputs.tag }}-${{ inputs.arch || 'all' }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 env:
   OSSUTIL_VERSION: 2.3.0
@@ -32,70 +34,29 @@ env:
 jobs:
   resolve:
     name: Resolve Release Tag
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     outputs:
-      should_run: ${{ steps.meta.outputs.should_run }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       arch: ${{ steps.meta.outputs.arch }}
     steps:
-      - name: Check release-meta artifact (workflow_run)
-        id: check
-        if: ${{ github.event_name == 'workflow_run' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          set -euo pipefail
-          ARTIFACT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-            --jq '.artifacts[] | select(.name=="release-meta" and .expired==false) | .id' | head -n 1 || true)"
-          if [[ -z "${ARTIFACT_ID}" ]]; then
-            echo "No release-meta artifact found (upstream was dry_run=true, skipped release, or artifact expired); skipping AllInOne."
-            echo "has_meta=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "has_meta=true" >> "$GITHUB_OUTPUT"
-
-      - name: Download release-meta artifact
-        if: ${{ github.event_name == 'workflow_run' && steps.check.outputs.has_meta == 'true' }}
-        uses: actions/download-artifact@v8
-        with:
-          name: release-meta
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: /tmp/release-meta
-
-      - name: Emit resolved tag and version
+      - name: Validate and resolve tag
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          HAS_META: ${{ steps.check.outputs.has_meta }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_ARCH: ${{ inputs.arch }}
         run: |
           set -euo pipefail
-          if [[ "${EVENT_NAME}" == "workflow_run" ]]; then
-            if [[ "${HAS_META}" != "true" ]]; then
-              echo "should_run=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            TAG="$(jq -r '.tag' /tmp/release-meta/release-meta.json)"
-            VERSION="$(jq -r '.version' /tmp/release-meta/release-meta.json)"
-            ARCH="all"
-          else
-            TAG="v${INPUT_TAG#v}"
-            VERSION="${TAG#v}"
-            ARCH="${INPUT_ARCH:-all}"
-          fi
+          TAG="v${INPUT_TAG#v}"
+          VERSION="${TAG#v}"
+          ARCH="${INPUT_ARCH:-all}"
 
-          if [[ -z "${TAG}" || -z "${VERSION}" ]]; then
-            echo "::error::Failed to resolve release tag/version"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer tag: ${INPUT_TAG}"
             exit 1
           fi
 
           {
-            echo "should_run=true"
             echo "tag=${TAG}"
             echo "version=${VERSION}"
             echo "arch=${ARCH}"
@@ -105,12 +66,13 @@ jobs:
   build-amd64:
     name: build-amd64
     needs: [resolve]
-    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'amd64') }}
+    if: ${{ needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'amd64' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
 
       - name: Set up ossutil
         run: |
@@ -124,10 +86,12 @@ jobs:
           sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
       - name: Build amd64 offline bundle
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
-          bash build.sh amd64 "${{ needs.resolve.outputs.version }}"
+          bash build.sh amd64 "${VERSION}"
 
       - name: Generate amd64 checksum
         run: |
@@ -159,12 +123,13 @@ jobs:
   build-arm64:
     name: build-arm64
     needs: [resolve]
-    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'arm64') }}
+    if: ${{ needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'arm64' }}
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
 
       - name: Set up ossutil
         run: |
@@ -178,10 +143,12 @@ jobs:
           sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
       - name: Build arm64 offline bundle
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           cp -r .github/all-in-one/docker-compose/ all-in-one && cd all-in-one
-          bash build.sh arm64 "${{ needs.resolve.outputs.version }}"
+          bash build.sh arm64 "${VERSION}"
 
       - name: Generate arm64 checksum
         run: |
@@ -213,12 +180,13 @@ jobs:
   build-k8s:
     name: build-k8s
     needs: [resolve]
-    if: ${{ needs.resolve.outputs.should_run == 'true' && (needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'k8s') }}
+    if: ${{ needs.resolve.outputs.arch == 'all' || needs.resolve.outputs.arch == 'k8s' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
 
       - name: Set up ossutil
         run: |
@@ -232,11 +200,13 @@ jobs:
           sudo install -m 0755 "${archive}/ossutil" /usr/local/bin/ossutil
 
       - name: Build k8s offline bundle
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           chartsFolder="$(pwd)/charts"
           cp -r .github/all-in-one/k8s/ all-in-one && cd all-in-one
-          bash build.sh "${chartsFolder}" "${{ needs.resolve.outputs.version }}"
+          bash build.sh "${chartsFolder}" "${VERSION}"
 
       - name: Generate k8s checksum
         run: |
@@ -268,8 +238,10 @@ jobs:
   publish-checksums:
     name: Attach Offline Bundle Checksums to Release
     needs: [resolve, build-amd64, build-arm64, build-k8s]
-    if: ${{ always() && needs.resolve.outputs.should_run == 'true' && (needs.build-amd64.result == 'success' || needs.build-arm64.result == 'success' || needs.build-k8s.result == 'success') }}
+    if: ${{ always() && (needs.build-amd64.result == 'success' || needs.build-arm64.result == 'success' || needs.build-k8s.result == 'success') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -289,4 +261,4 @@ jobs:
             echo "::warning::No .sha256 files found to attach."
             exit 0
           fi
-          gh release upload "${TAG}" "${files[@]}" --clobber
+          gh release upload "${TAG}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
