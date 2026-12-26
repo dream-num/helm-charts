@@ -19,14 +19,12 @@ Releases are triggered explicitly via **Actions → `🍰 Release` (`.github/wor
 ### Pipeline Stages
 1. **`prepare`**: Validates SemVer, asserts `inputs.version == Chart.yaml`, and verifies tag `v<version>` does not exist (`dry_run=true` downgrades an existing tag to a warning so you can rehearse on `main`).
 2. **`publish-versioned`**: Packages `docker-compose` and SQL tarballs (extracting database schemas from the public immutable `release/universer-sql:${UNIVERSER_SQL_VERSION}` image), generates `SHA256SUMS` and `IMAGE_DIGESTS.txt`, uploads versioned artifacts to `releases/v<version>/`, and pushes Helm charts to OCI ACR.
-3. **`finalize`** (`dry_run=false` only): Creates immutable annotated Git tag `v<version>`, creates the GitHub Release attaching `SHA256SUMS` and `IMAGE_DIGESTS.txt`, and emits a `release-meta` handoff artifact.
+3. **`finalize`** (`dry_run=false` only): Creates immutable annotated Git tag `v<version>` and creates the GitHub Release attaching `SHA256SUMS` and `IMAGE_DIGESTS.txt`.
 4. **`promote-latest`** (`dry_run=false` and stable releases only): Performs server-side OSS copy from `releases/v<version>/*` to `releases/latest/*` and updates `tool/install.sh` and `tool/get-universer.sh`.
 
 ## 2. Offline All-in-One Bundles & Retries
 
-**Actions → `☀️ AllInOne` (`.github/workflows/all-in-one.yml`)** runs asynchronously after `🍰 Release` succeeds (and automatically skips `dry_run` runs).
-
-If a single architecture fails (for example due to a transient registry or network error), retry only that target via `workflow_dispatch`:
+**Actions → `☀️ AllInOne` (`.github/workflows/all-in-one.yml`)** is triggered explicitly via `workflow_dispatch` to build or retry offline bundles for an existing release tag:
 - `tag`: Release tag (e.g. `v1.7.0-alpha.3`)
 - `arch`: `all` | `amd64` | `arm64` | `k8s`
 
