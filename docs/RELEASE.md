@@ -15,12 +15,14 @@ Releases are triggered explicitly via **Actions → `🍰 Release` (`.github/wor
 | :--- | :--- | :--- |
 | `version` | Yes | Exact SemVer without leading `v` (must match `charts/univer-stack/Chart.yaml`, e.g. `1.7.0-alpha.3` or `1.6.4`) |
 | `dry_run` | No (`false`) | Runs all contract checks, tarball packaging, SQL extraction, and checksum/digest generation without uploading to OSS/ACR or creating tags/releases |
+| `skip_downstream_dispatch` | No (`false`) | Skips emitting the post-release event for downstream offline bundle automation |
 
 ### Pipeline Stages
-1. **`prepare`**: Validates SemVer, asserts `inputs.version == Chart.yaml`, and verifies tag `v<version>` does not exist (`dry_run=true` downgrades an existing tag to a warning so you can rehearse on `main`).
+1. **`prepare`**: Validates SemVer, asserts `inputs.version == Chart.yaml` (or verifies a merged 1:1 sync PR on `push`), and verifies tag `v<version>` does not exist (`dry_run=true` downgrades an existing tag to a warning so you can rehearse on `main`).
 2. **`publish-versioned`**: Packages `docker-compose` and SQL tarballs (extracting database schemas from the public immutable `release/universer-sql:${UNIVERSER_SQL_VERSION}` image), generates `SHA256SUMS` and `IMAGE_DIGESTS.txt`, uploads versioned artifacts to `releases/v<version>/`, and pushes Helm charts to OCI ACR.
 3. **`finalize`** (`dry_run=false` only): Creates immutable annotated Git tag `v<version>` and creates the GitHub Release attaching `SHA256SUMS` and `IMAGE_DIGESTS.txt`.
-4. **`promote-latest`** (`dry_run=false` and stable releases only): Performs server-side OSS copy from `releases/v<version>/*` to `releases/latest/*` and updates `tool/install.sh` and `tool/get-universer.sh`.
+4. **`emit-release-event`** (`dry_run=false` and `!skip_downstream_dispatch`): Emits a signed OIDC `public-promote` event after the tag and GitHub Release are published so offline bundles are built and attached asynchronously.
+5. **`promote-latest`** (`dry_run=false` and stable releases only): Performs server-side OSS copy from `releases/v<version>/*` to `releases/latest/*` and updates `tool/install.sh` and `tool/get-universer.sh`.
 
 ## 2. Offline All-in-One Bundles & Retries
 
