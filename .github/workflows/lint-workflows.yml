@@ -7,6 +7,7 @@ on:
       - "**/*npmrc*"
       - "**/Dockerfile*"
       - "**/*.dockerfile"
+      - "**/package.json"
   workflow_dispatch:
 
 permissions:
